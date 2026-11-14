@@ -1,74 +1,36 @@
-# Portfolio Project 2 — Production-Ready AWS Architecture
+# System Architecture & Security Design
 
-## Overview
-A production-grade multi-tier web application deployed on AWS using Infrastructure as Code. This project demonstrates real world cloud architecture patterns used by commercial tech companies including custom VPC networking, high availability across multiple Availability Zones, managed database services, load balancing, and automated monitoring.
+## 1. Network & Traffic Flow
 
-## Architecture
+    Internet (HTTP :80)
+           |
+           v
+    [Public Subnets: 10.0.1.0/24, 10.0.2.0/24 - Multi-AZ]
+       |-- Application Load Balancer (portfolio-project-2-alb)
+       |-- NAT Gateway (Outbound ECR/CloudWatch/Secrets pull)
+           |
+           v  HTTP :80 (ALB SG Only)
+    [Private Subnets: 10.0.3.0/24, 10.0.4.0/24 - Multi-AZ]
+       |-- ECS Fargate Service (2 Tasks, No Public IP, No SSH)
+           |
+           v  TCP :3306 (ECS Task SG Only)
+    [Private Subnets: DB Subnet Group]
+       |-- RDS MySQL 8.0 (Encrypted, Secrets Manager Password)
 
-Internet
-    |
-Application Load Balancer (public subnets, multi-AZ)
-    |              |
-EC2 Instance 1   EC2 Instance 2
-(public AZ-a)    (public AZ-b)
-    |              |
-        RDS Database
-        (private subnet)
-        |
-    NAT Gateway
-    (private subnet outbound)
+## 2. Security Controls
 
-S3 Bucket - Terraform state storage
-CloudWatch - monitoring and alarms
+- **Zero Bastion / Zero SSH Surface:** Compute runs on serverless ECS Fargate tasks in private subnets with `assign_public_ip = false` and no inbound port `22` rules.
+- **Least-Privilege Security Group Chaining:**
+  - `alb-sg`: Accepts `0.0.0.0/0` on TCP `80`.
+  - `ecs-tasks-sg`: Accepts TCP `80` strictly from `alb-sg`.
+  - `rds-sg`: Accepts TCP `3306` strictly from `ecs-tasks-sg`.
+- **Zero Static Secrets:**
+  - CI/CD uses short-lived STS tokens via GitHub Actions OIDC (`id-token: write`).
+  - RDS master credentials use `manage_master_user_password = true` in AWS Secrets Manager rather than plaintext Terraform variables.
+- **Immutable Supply Chain:** Amazon ECR enforces `image_tag_mutability = "IMMUTABLE"` and `scan_on_push = true`, preventing tag overwrites (`latest`) and flagging image CVEs automatically.
 
-## Components
+## 3. Release & Rollback Strategy
 
-### Networking
-- Custom VPC - isolated private network, CIDR 10.0.0.0/16
-- Public Subnets - 2 subnets across 2 AZs for EC2 and Load Balancer
-- Private Subnets - 2 subnets across 2 AZs for RDS database
-- Internet Gateway - connects VPC to public internet
-- NAT Gateway - allows private subnet outbound internet access
-
-### Compute
-- 2 EC2 instances - web servers in separate AZs for high availability
-- Application Load Balancer - distributes traffic across both instances
-- Auto-bootstrapped via user_data - installs Docker and runs application container
-
-### Database
-- RDS MySQL - managed relational database in private subnet
-- Multi-AZ - automatic standby in second AZ for failover
-- Private access only - only EC2 instances can connect, never public internet
-
-### Storage
-- S3 bucket - stores Terraform state file for durability and team sharing
-
-### Monitoring
-- CloudWatch alarms - CPU usage and instance health monitoring
-- SNS notifications - email alerts when alarms trigger
-
-## Security
-- EC2 instances only accept traffic from Load Balancer security group
-- RDS only accepts traffic from EC2 security group
-- No direct public access to database
-- All sensitive values stored as Terraform variables, never hardcoded
-
-## Infrastructure as Code
-- 100% provisioned with Terraform
-- Split into logical files: main.tf, compute.tf, database.tf, monitoring.tf, s3.tf
-- Variables defined in variables.tf, values in terraform.tfvars
-
-## CI/CD
-- GitHub Actions pipeline
-- On every push: builds Docker image, pushes to Docker Hub, deploys to EC2 instances
-
-## How To Deploy
-1. Create AWS account and configure credentials
-2. Clone repository
-3. Navigate to terraform folder
-4. Run terraform init
-5. Run terraform apply
-6. Visit Load Balancer DNS name shown in output
- 
- 
- 
+1. Every push to `main` builds a container tagged with the exact Git commit SHA (`${{ github.sha }}`).
+2. `amazon-ecs-render-task-definition` injects the immutable image URI into a new task definition revision.
+3. `amazon-ecs-deploy-task-definition` executes a rolling replacement (`deployment_minimum_healthy_percent = 50`, `deployment_maximum_percent = 200`) and blocks until ALB health checks pass (`wait-for-service-stability: true`). If health checks fail, ECS automatically drains unhealthy tasks and rolls back to the previous task definition revision.
