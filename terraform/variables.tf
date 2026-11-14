@@ -25,9 +25,10 @@ variable "private_subnet_cidrs" {
   default     = ["10.0.3.0/24", "10.0.4.0/24"]
 }
 
-variable "instance_type" {
-  description = "EC2 instance type"
-  default     = "t3.micro"
+variable "image_tag" {
+  description = "Immutable container image tag deployed to ECS"
+  type        = string
+  default     = "initial"
 }
 
 variable "db_username" {
@@ -35,17 +36,7 @@ variable "db_username" {
   default     = "admin"
 }
 
-variable "db_password" {
-  description = "Database master password"
-  sensitive   = true
-}
-
 variable "db_name" {
   description = "Database name"
   default     = "appdb"
-}
-
-variable "alert_email" {
-  description = "Email address for CloudWatch alarm notifications"
-  default     = "your-email@gmail.com"
 }
