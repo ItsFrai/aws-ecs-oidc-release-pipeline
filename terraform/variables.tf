@@ -40,3 +40,15 @@ variable "db_name" {
   description = "Database name"
   default     = "appdb"
 }
+
+variable "github_repository" {
+  description = "GitHub repo (owner/name) allowed to assume the deploy role"
+  type        = string
+  default     = "ItsFrai/aws-ecs-oidc-release-pipeline"
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the GitHub OIDC provider. Set false if the AWS account already has one."
+  type        = bool
+  default     = true
+}

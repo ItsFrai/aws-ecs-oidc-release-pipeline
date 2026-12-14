@@ -134,6 +134,13 @@ resource "aws_ecs_service" "web" {
   deployment_minimum_healthy_percent = 50
   deployment_maximum_percent         = 200
 
+  # If new tasks keep failing to start or failing ALB health checks,
+  # stop the deployment and roll back to the last working task definition.
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
   network_configuration {
     subnets          = aws_subnet.private[*].id
     security_groups  = [aws_security_group.ecs_tasks.id]
@@ -147,4 +154,11 @@ resource "aws_ecs_service" "web" {
   }
 
   depends_on = [aws_lb_listener.http]
+
+  # CI owns the running image: each deploy registers a new task definition
+  # revision. Without this, the next `terraform apply` would roll the service
+  # back to the revision Terraform knows about (image_tag = "initial").
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
 }
