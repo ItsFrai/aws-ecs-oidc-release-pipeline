@@ -1,5 +1,10 @@
 name: Build, Scan, and Deploy to ECS
 
+# One deploy at a time; a newer push waits instead of racing.
+concurrency:
+  group: deploy-ecs
+  cancel-in-progress: false
+
 on:
   push:
     branches:
@@ -34,15 +39,29 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push immutable SHA-tagged image
+      - name: Build SHA-tagged image
         id: build-image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG ./app
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
           echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+      # Gate: a CRITICAL CVE with a fix available stops the job before
+      # anything is pushed or deployed. (ECR scan_on_push only reports.)
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.build-image.outputs.image }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL
+
+      - name: Push image to ECR
+        run: docker push ${{ steps.build-image.outputs.image }}
 
       - name: Download current ECS task definition
         run: |

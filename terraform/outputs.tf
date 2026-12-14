@@ -23,3 +23,13 @@ output "rds_endpoint" {
   value       = aws_db_instance.main.endpoint
   sensitive   = true
 }
+
+output "github_actions_role_arn" {
+  description = "Set this as the AWS_OIDC_ROLE_ARN repository secret"
+  value       = aws_iam_role.github_actions.arn
+}
+
+output "rds_master_secret_arn" {
+  description = "Secrets Manager secret holding the RDS master password"
+  value       = aws_db_instance.main.master_user_secret[0].secret_arn
+}
